@@ -26,6 +26,7 @@ Commit: `0123456789abcdef0123456789abcdef01234567`
 ✅ Created user registration endpoint
 🧪 Added tests for auth endpoints
 📚 Updated API documentation
+🟢 Added 3 file(s)
 📂 Affected Files
 
 🟢 [+] src/auth/jwt.rs
@@ -95,6 +96,9 @@ run when another run is queued.
 Existing comments created by older versions are not marked and are left intact.
 This feature requires a release containing these changes; the precompiled
 `v1.0.0` binary does not include it.
+Changed files are collected across pages. GitHub's PR files API returns at most
+3,000 files; if the reported total exceeds the returned list, the action fails
+instead of publishing an incomplete summary.
 
 ## Development
 

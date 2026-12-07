@@ -1,6 +1,5 @@
-use std::str::FromStr;
-
 use anyhow::{Context, Result};
+use octocrab::models::repos::DiffEntryStatus;
 use octocrab::Octocrab;
 use serde::Deserialize;
 
@@ -32,19 +31,8 @@ pub enum FileStatus {
     Modified,
     Removed,
     Renamed,
-}
-
-impl FromStr for FileStatus {
-    type Err = ();
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        match s {
-            "added" => Ok(FileStatus::Added),
-            "modified" => Ok(FileStatus::Modified),
-            "removed" => Ok(FileStatus::Removed),
-            "renamed" => Ok(FileStatus::Renamed),
-            _ => Err(()), // Explicitly return an error for unrecognized statuses
-        }
-    }
+    Copied,
+    Unchanged,
 }
 
 pub fn create_github_client(token: &str) -> Result<Octocrab> {
@@ -67,12 +55,7 @@ pub async fn get_pr_info(
         .await
         .context("Failed to get PR details")?;
 
-    // Get PR changed files
-    let files = client
-        .pulls(owner, repo)
-        .list_files(pr_number)
-        .await
-        .context("Failed to get PR files")?;
+    let changed_files = get_changed_files(client, owner, repo, pr_number).await?;
 
     let current_pr = client
         .pulls(owner, repo)
@@ -84,26 +67,13 @@ pub async fn get_pr_info(
         return Ok(None);
     }
 
-    // Convert to our internal model
-    let changed_files = files
-        .into_iter()
-        .filter_map(|file| {
-            // Convert `DiffEntryStatus` to `&str` for parsing
-            let status_str = format!("{:?}", file.status).to_lowercase(); // Convert to lowercase if needed
-            if let Ok(status) = FileStatus::from_str(&status_str) {
-                Some(ChangedFile {
-                    filename: file.filename,
-                    status,
-                    additions: file.additions as i32,
-                    deletions: file.deletions as i32,
-                })
-            } else {
-                // Use debug formatting for `file.status`
-                log::warn!("Unrecognized file status: {:?}", file.status);
-                None
-            }
-        })
-        .collect();
+    if let Some(expected) = current_pr.changed_files {
+        anyhow::ensure!(
+            changed_files.len() as u64 == expected,
+            "GitHub returned {} of {expected} changed files; refusing to publish an incomplete summary",
+            changed_files.len()
+        );
+    }
 
     fn default<T: Default>() -> impl FnOnce() -> T {
         || T::default()
@@ -126,6 +96,45 @@ pub async fn get_pr_info(
         author: pr.user.unwrap().login,
         changed_files,
     }))
+}
+
+async fn get_changed_files(
+    client: &Octocrab,
+    owner: &str,
+    repo: &str,
+    pr_number: u64,
+) -> Result<Vec<ChangedFile>> {
+    let first_page = client
+        .pulls(owner, repo)
+        .list_files(pr_number)
+        .await
+        .context("Failed to get PR files")?;
+    let files = client
+        .all_pages(first_page)
+        .await
+        .context("Failed to get all PR files")?;
+
+    files
+        .into_iter()
+        .map(|file| {
+            let status = match file.status {
+                DiffEntryStatus::Added => FileStatus::Added,
+                DiffEntryStatus::Modified => FileStatus::Modified,
+                DiffEntryStatus::Removed => FileStatus::Removed,
+                DiffEntryStatus::Renamed => FileStatus::Renamed,
+                DiffEntryStatus::Copied => FileStatus::Copied,
+                DiffEntryStatus::Changed => FileStatus::Modified,
+                DiffEntryStatus::Unchanged => FileStatus::Unchanged,
+                status => anyhow::bail!("Unsupported status {status:?} for {}", file.filename),
+            };
+            Ok(ChangedFile {
+                filename: file.filename,
+                status,
+                additions: file.additions as i32,
+                deletions: file.deletions as i32,
+            })
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -215,6 +224,7 @@ mod tests {
     struct State {
         head: String,
         comments: Vec<Value>,
+        file_pages: Vec<Vec<Value>>,
     }
 
     async fn mock_github(state: Arc<Mutex<State>>) -> (Octocrab, tokio::task::JoinHandle<()>) {
@@ -249,10 +259,23 @@ mod tests {
                 }
                 let header = String::from_utf8_lossy(&request[..header_end]);
                 let first = header.lines().next().unwrap();
-                let body = {
+                let (body, extra_headers) = {
                     let mut state = state.lock().unwrap();
-                    if first.starts_with("GET /repos/owner/repo/pulls/1 ") {
-                        json!({"head": {"sha": state.head}, "base": {"sha": "base"}})
+                    if first.starts_with("GET /repos/owner/repo/pulls/1/files") {
+                        let page = if first.contains("page=2") { 1 } else { 0 };
+                        let link = if page + 1 < state.file_pages.len() {
+                            format!(
+                                "Link: <http://{address}/repos/owner/repo/pulls/1/files?page=2>; rel=\"next\"\r\n"
+                            )
+                        } else {
+                            String::new()
+                        };
+                        (json!(state.file_pages[page]), link)
+                    } else if first.starts_with("GET /repos/owner/repo/pulls/1 ") {
+                        (
+                            json!({"head": {"sha": state.head}, "base": {"sha": "base"}}),
+                            String::new(),
+                        )
                     } else if first.starts_with("GET /repos/owner/repo/issues/1/comments?") {
                         let page: usize = first
                             .split("page=")
@@ -263,32 +286,35 @@ mod tests {
                             .unwrap()
                             .parse()
                             .unwrap();
-                        json!(state
-                            .comments
-                            .iter()
-                            .skip((page - 1) * 100)
-                            .take(100)
-                            .collect::<Vec<_>>())
+                        (
+                            json!(state
+                                .comments
+                                .iter()
+                                .skip((page - 1) * 100)
+                                .take(100)
+                                .collect::<Vec<_>>()),
+                            String::new(),
+                        )
                     } else if first.starts_with("POST /repos/owner/repo/issues/1/comments ") {
                         let payload: Value =
                             serde_json::from_slice(&request[header_end..]).unwrap();
                         let comment = json!({"id": 42, "body": payload["body"]});
                         state.comments.push(comment.clone());
-                        comment
+                        (comment, String::new())
                     } else if first.starts_with("PATCH /repos/owner/repo/issues/comments/42 ") {
                         let payload: Value =
                             serde_json::from_slice(&request[header_end..]).unwrap();
                         let comment = state.comments.iter_mut().find(|c| c["id"] == 42).unwrap();
                         comment["body"] = payload["body"].clone();
-                        comment.clone()
+                        (comment.clone(), String::new())
                     } else {
                         panic!("Unexpected request: {first}");
                     }
                 };
                 let body = body.to_string();
                 let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(), body
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n{}",
+                    body.len(), extra_headers, body
                 );
                 stream.write_all(response.as_bytes()).await.unwrap();
             }
@@ -326,6 +352,7 @@ mod tests {
         let state = Arc::new(Mutex::new(State {
             head: "commit-a".into(),
             comments: vec![json!({"id": 1, "body": "A human comment"})],
+            file_pages: vec![],
         }));
         let (client, server) = mock_github(state.clone()).await;
         let a = summary_for("commit-a", "old.rs");
@@ -368,6 +395,7 @@ mod tests {
         let state = Arc::new(Mutex::new(State {
             head: "commit-b".into(),
             comments,
+            file_pages: vec![],
         }));
         let (client, server) = mock_github(state.clone()).await;
         let summary = summary_for("commit-b", "new.rs");
@@ -382,6 +410,62 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("new.rs"));
+        server.abort();
+    }
+
+    fn file(filename: &str, status: &str) -> Value {
+        json!({
+            "sha": "abc",
+            "filename": filename,
+            "status": status,
+            "additions": 1,
+            "deletions": 0,
+            "changes": 1,
+            "blob_url": null,
+            "raw_url": null,
+            "contents_url": "https://example.com/file"
+        })
+    }
+
+    #[tokio::test]
+    async fn added_and_removed_files_on_later_pages_are_summarized() {
+        let first = (0..30)
+            .map(|index| file(&format!("existing-{index}.rs"), "modified"))
+            .collect();
+        let state = Arc::new(Mutex::new(State {
+            head: "commit-b".into(),
+            comments: vec![],
+            file_pages: vec![
+                first,
+                vec![
+                    file("test_resources/testfile.txt", "added"),
+                    file("removed.txt", "removed"),
+                ],
+            ],
+        }));
+        let (client, server) = mock_github(state).await;
+        let changed_files = get_changed_files(&client, "owner", "repo", 1)
+            .await
+            .unwrap();
+        assert_eq!(changed_files.len(), 32);
+        let pr = PrInfo {
+            head_sha: "commit-b".into(),
+            base_sha: "base".into(),
+            title: "Changes".into(),
+            description: "- Existing details".into(),
+            base_branch: String::new(),
+            head_branch: String::new(),
+            author: String::new(),
+            changed_files,
+        };
+        let summary = crate::summarizer::generate_summary(&pr).unwrap();
+        assert!(summary.description.contains("Added 1 file(s)"));
+        assert!(summary.description.contains("Removed 1 file(s)"));
+        assert!(summary
+            .affected_files
+            .contains("[+] test_resources/testfile.txt"));
+        assert!(summary.affected_files.contains("[-] removed.txt"));
+        assert!(summary.affected_files.contains("[M] existing-0.rs"));
         server.abort();
     }
 }

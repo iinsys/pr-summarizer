@@ -21,6 +21,6 @@ jobs:
           fetch-depth: 0  # Ensures full history for diff analysis
 
       - name: Run PR Summarizer
-        uses: ./  # Uses the local action in my repository
+        uses: iinsys/pr-summarizer@v1.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}

@@ -11,6 +11,9 @@ permissions:
 jobs:
   summarize:
     runs-on: ubuntu-latest
+    concurrency:
+      group: pr-summarizer-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

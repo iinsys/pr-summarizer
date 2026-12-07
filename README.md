@@ -1,9 +1,9 @@
 # PR Summarizer with Jokes
 
-![GitHub Test Actions Status](https://github.com/bansikah22/pr-summarizer/actions/workflows/test.yml/badge.svg)
-![GitHub Test Actions Status](https://github.com/bansikah22/pr-summarizer/actions/workflows/release.yml/badge.svg)
-![GitHub Issues](https://img.shields.io/github/issues/bansikah22/pr-summarizer?color=red)
-![Open Source](https://img.shields.io/github/license/bansikah22/pr-summarizer?color=green)
+![GitHub Test Actions Status](https://github.com/iinsys/pr-summarizer/actions/workflows/test.yml/badge.svg)
+![GitHub Test Actions Status](https://github.com/iinsys/pr-summarizer/actions/workflows/release.yml/badge.svg)
+![GitHub Issues](https://img.shields.io/github/issues/iinsys/pr-summarizer?color=red)
+![Open Source](https://img.shields.io/github/license/iinsys/pr-summarizer?color=green)
 
 A GitHub Action that automatically summarizes pull requests and adds a random programming joke to make code reviews more enjoyable.
 
@@ -70,7 +70,7 @@ jobs:
           fetch-depth: 0  # Ensures full history for diff analysis
 
       - name: Run PR Summarizer
-        uses: bansikah22/pr-summarizer@<release-tag>  # Replace with a release containing this feature
+        uses: iinsys/pr-summarizer@<release-tag>
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 ```
@@ -94,8 +94,8 @@ run skips publication; a later run must succeed. GitHub may replace a pending
 run when another run is queued.
 
 Existing comments created by older versions are not marked and are left intact.
-This feature requires a release containing these changes; the precompiled
-`v1.0.0` binary does not include it.
+The `v1.1.0` binary includes these features, but its action incorrectly downloads
+the `v1.0.0` binary. Use a release that includes the action version-selection fix.
 Changed files are collected across pages. GitHub's PR files API returns at most
 3,000 files; if the reported total exceeds the returned list, the action fails
 instead of publishing an incomplete summary.

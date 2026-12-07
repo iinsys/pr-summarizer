@@ -14,26 +14,19 @@ runs:
     - name: Download Precompiled Binary
       shell: bash
       run: |
-        # Get the action version from the reference
-        ACTION_VERSION="${{ github.action_ref }}"
-        
-        # Remove 'v' prefix if present
-        VERSION="${ACTION_VERSION#v}"
-        
-        # As fallback, you can hardcode the latest version
-        if [[ -z "$VERSION" ]]; then
-          VERSION="1.0.0"
-          echo "No version detected, using default: $VERSION"
-        else 
-          echo "Using version: $VERSION"
+        VERSION="$(cat "$GITHUB_ACTION_PATH/release-version")"
+        if [[ ! "$VERSION" =~ ^v[0-9][0-9A-Za-z._-]*$ ]]; then
+          echo "Invalid release version: $VERSION" >&2
+          exit 1
         fi
-        
-        echo "Downloading from: https://github.com/bansikah22/pr-summarizer/releases/download/v${VERSION}/pr-summarizer-v${VERSION}.tar.gz"
+
+        echo "Using version: $VERSION"
+        echo "Downloading from: https://github.com/iinsys/pr-summarizer/releases/download/${VERSION}/pr-summarizer-${VERSION}.tar.gz"
         
         # Download with better error handling
         if ! curl -L -f -o pr-summarizer.tar.gz \
-          "https://github.com/bansikah22/pr-summarizer/releases/download/v${VERSION}/pr-summarizer-v${VERSION}.tar.gz"; then
-          echo "Download failed! Check if release exists at: https://github.com/bansikah22/pr-summarizer/releases/tag/v${VERSION}"
+          "https://github.com/iinsys/pr-summarizer/releases/download/${VERSION}/pr-summarizer-${VERSION}.tar.gz"; then
+          echo "Download failed! Check if release exists at: https://github.com/iinsys/pr-summarizer/releases/tag/${VERSION}"
           exit 1
         fi
         

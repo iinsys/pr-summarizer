@@ -1,0 +1,1 @@
+This file verifies that PR Summarizer reports added files in release v1.1.0.

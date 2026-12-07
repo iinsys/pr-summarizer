@@ -11,7 +11,7 @@ A GitHub Action that automatically summarizes pull requests and adds a random pr
 
 - 📝 **PR Change Analysis**: Detects modified, added, and deleted files
 - 📊 **Summary Generation**: Converts PR changes into short, meaningful descriptions
-- 💬 **GitHub Commenting**: Posts the summary as a comment on the PR
+- 💬 **GitHub Commenting**: Creates or updates one summary comment showing the PR head commit
 - 😄 **Random Jokes**: Fetches and appends a programming joke to the comment
 - 🔄 **External Repository Support**: Can be used across multiple GitHub repositories
 
@@ -19,6 +19,7 @@ A GitHub Action that automatically summarizes pull requests and adds a random pr
 
 ```
 🚀 PR Summary
+Commit: `0123456789abcdef0123456789abcdef01234567`
 📝 Changes Overview
 ✨ Implement user authentication system
 ✅ Added JWT token generation and validation
@@ -58,6 +59,9 @@ permissions:
 jobs:
   summarize:
     runs-on: ubuntu-latest
+    concurrency:
+      group: pr-summarizer-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -65,7 +69,7 @@ jobs:
           fetch-depth: 0  # Ensures full history for diff analysis
 
       - name: Run PR Summarizer
-        uses: bansikah22/pr-summarizer@v1.0.0  # Uses the lastest actions tag
+        uses: bansikah22/pr-summarizer@<release-tag>  # Replace with a release containing this feature
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 ```
@@ -78,7 +82,19 @@ You can also visit test repositories [Test PR Summarizer](https://github.com/ban
 2. It analyzes the changes made in the PR
 3. It generates a concise summary of the changes
 4. It fetches a programming joke from several APIs
-5. It posts a comment on the PR with the summary and joke
+5. It creates or updates a marked comment with the head SHA, summary and joke
+
+The per-PR concurrency group above is required: configure every workflow that
+publishes summaries for the same PR to use the same group. GitHub's comment API
+does not support atomic conditional updates, so head checks alone cannot prevent
+an older run from overwriting a newer one. Each run analyzes the current PR head,
+even if its triggering event is older. If the PR changes during analysis, that
+run skips publication; a later run must succeed. GitHub may replace a pending
+run when another run is queued.
+
+Existing comments created by older versions are not marked and are left intact.
+This feature requires a release containing these changes; the precompiled
+`v1.0.0` binary does not include it.
 
 ## Development
 

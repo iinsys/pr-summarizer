@@ -70,7 +70,7 @@ jobs:
           fetch-depth: 0  # Ensures full history for diff analysis
 
       - name: Run PR Summarizer
-        uses: iinsys/pr-summarizer@v1.1.0
+        uses: iinsys/pr-summarizer@<release-tag>
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
 ```
@@ -94,8 +94,8 @@ run skips publication; a later run must succeed. GitHub may replace a pending
 run when another run is queued.
 
 Existing comments created by older versions are not marked and are left intact.
-These features are available in `v1.1.0`; the precompiled `v1.0.0` binary
-does not include them.
+The `v1.1.0` binary includes these features, but its action incorrectly downloads
+the `v1.0.0` binary. Use a release that includes the action version-selection fix.
 Changed files are collected across pages. GitHub's PR files API returns at most
 3,000 files; if the reported total exceeds the returned list, the action fails
 instead of publishing an incomplete summary.

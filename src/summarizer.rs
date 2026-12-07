@@ -32,6 +32,23 @@ pub fn generate_summary(pr_info: &PrInfo) -> Result<Summary> {
         }
     }
 
+    let added = pr_info
+        .changed_files
+        .iter()
+        .filter(|file| matches!(file.status, FileStatus::Added))
+        .count();
+    let removed = pr_info
+        .changed_files
+        .iter()
+        .filter(|file| matches!(file.status, FileStatus::Removed))
+        .count();
+    if added > 0 {
+        description_points.push(format!("🟢 Added {} file(s)", added));
+    }
+    if removed > 0 {
+        description_points.push(format!("🔴 Removed {} file(s)", removed));
+    }
+
     // Format affected files section
     let affected_files = format_affected_files(&pr_info.changed_files);
 
@@ -93,7 +110,7 @@ fn infer_changes_from_files(files: &[crate::github::ChangedFile]) -> Vec<String>
         .iter()
         .any(|f| f.filename.contains("test") || f.filename.contains("spec"));
     if has_tests {
-        points.push("🧪 Added or updated tests".to_string());
+        points.push("🧪 Changed tests".to_string());
     }
 
     let has_docs = files.iter().any(|f| {
@@ -149,7 +166,7 @@ fn infer_changes_from_files(files: &[crate::github::ChangedFile]) -> Vec<String>
 
     // Ensure we have at least one point
     if points.is_empty() && !files.is_empty() {
-        points.push(format!("📝 Modified {} files", files.len()));
+        points.push(format!("📝 Changed {} files", files.len()));
     }
 
     points
@@ -164,6 +181,8 @@ fn format_affected_files(files: &[crate::github::ChangedFile]) -> String {
             FileStatus::Modified => ("🔵", "[M]"),
             FileStatus::Removed => ("🔴", "[-]"),
             FileStatus::Renamed => ("🟡", "[R]"),
+            FileStatus::Copied => ("🟢", "[C]"),
+            FileStatus::Unchanged => ("⚪", "[=]"),
         };
 
         result.push_str(&format!(
